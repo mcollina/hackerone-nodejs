@@ -142,6 +142,28 @@ describe('Reports API', () => {
       assert.strictEqual(result.data.length, 1);
     });
 
+    it('should filter reports by created date', async () => {
+      const mockPool = mockAgent.get('https://api.hackerone.com');
+      mockPool
+        .intercept({
+          path:
+            '/v1/reports?filter%5Bcreated_at__gt%5D=2024-01-01T00%3A00%3A00.000Z' +
+            '&filter%5Bcreated_at__lt%5D=2024-02-01T00%3A00%3A00.000Z',
+          method: 'GET',
+        })
+        .reply(200, {
+          data: [reportsFixture.data[0]],
+          links: { self: '/reports' },
+        });
+
+      const result = await listReports(client, {
+        createdAfter: '2024-01-01T00:00:00.000Z',
+        createdBefore: '2024-02-01T00:00:00.000Z',
+      });
+
+      assert.strictEqual(result.data.length, 1);
+    });
+
     it('should combine multiple filters', async () => {
       const mockPool = mockAgent.get('https://api.hackerone.com');
       mockPool

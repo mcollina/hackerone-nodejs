@@ -14,6 +14,7 @@ import {
   runReportsComment,
   runReportsState,
 } from './commands/reports.ts';
+import { runReportsAnalytics } from './commands/analytics.ts';
 import { runDownloadReport, runDownloadBulk } from './commands/download.ts';
 import { printError } from './output.ts';
 
@@ -31,6 +32,7 @@ Commands:
   reports comment <id>      Post a comment on a report
   reports state <id> <state>
                             Change a report's state (message visible to reporter)
+  reports analytics         Build an analytics dashboard, SVG charts, and CSV
   download <id>             Download a report with attachments
   download --program <h>    Download all reports from a program
 
@@ -58,6 +60,14 @@ Reports Options:
   --original-report-id <id> Original report when changing the state to
                             duplicate
 
+Analytics Options:
+  --program <handle>        Program handle (required)
+  --years <n>               Number of years to fetch (default: 3)
+  --since <date>            Start date (ISO-8601); overrides --years
+  --until <date>            End date (ISO-8601); default: now
+  --output-dir <path>       Output directory (default: ./<program>-analytics)
+  --title <text>            Dashboard title (default: HackerOne <program> program)
+
 Download Options:
   --output-dir <path>       Output directory (default: ./reports)
   --program <handle>        Download all reports from program
@@ -84,6 +94,7 @@ Examples:
   hackerone reports state 12345 triaged --message-file reply.md
   hackerone reports state 12345 informative --message "Accepted risk"
   hackerone reports state 12345 duplicate --message "Already reported" --original-report-id 11111
+  hackerone reports analytics --program myprogram --years 2 --output-dir ./analytics
   hackerone download 12345 --output-dir ./downloads
   hackerone download --program myprogram --state triaged
 `.trim();
@@ -197,6 +208,22 @@ interface ParsedOptions {
   internal: boolean;
   attachmentIds: Array<string | boolean>;
   originalReportId: string | boolean | undefined;
+  years: string | boolean | undefined;
+  since: string | boolean | undefined;
+  until: string | boolean | undefined;
+  title: string | boolean | undefined;
+}
+
+function readOptionalString(
+  value: string | boolean | undefined,
+  flag: string
+): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') {
+    printError(`Missing value for ${flag}`);
+    process.exit(1);
+  }
+  return value;
 }
 
 function parseOptions(args: string[]): { options: ParsedOptions; positionals: string[] } {
@@ -218,6 +245,10 @@ function parseOptions(args: string[]): { options: ParsedOptions; positionals: st
       internal: { type: 'boolean', default: false },
       'attachment-id': { type: 'string', multiple: true, default: [] },
       'original-report-id': { type: 'string' },
+      years: { type: 'string' },
+      since: { type: 'string' },
+      until: { type: 'string' },
+      title: { type: 'string' },
     },
     allowPositionals: true,
     strict: false,
@@ -240,6 +271,10 @@ function parseOptions(args: string[]): { options: ParsedOptions; positionals: st
       internal: values.internal as boolean,
       attachmentIds: values['attachment-id'] as Array<string | boolean>,
       originalReportId: values['original-report-id'] as string | boolean | undefined,
+      years: values.years as string | boolean | undefined,
+      since: values.since as string | boolean | undefined,
+      until: values.until as string | boolean | undefined,
+      title: values.title as string | boolean | undefined,
     },
     positionals,
   };
@@ -353,6 +388,34 @@ async function main(): Promise<void> {
           message: readMessage(options),
           originalReportId,
           attachmentIds: parseIds(options.attachmentIds, 'attachment ID'),
+          json: options.json,
+        });
+      } else if (subcommand === 'analytics') {
+        const program = options.program[0];
+        if (!program) {
+          printError('--program <handle> is required');
+          process.exit(1);
+        }
+        if (options.program.length > 1) {
+          printError('reports analytics accepts a single --program');
+          process.exit(1);
+        }
+        const yearsRaw = readOptionalString(options.years, '--years');
+        let years: number | undefined;
+        if (yearsRaw !== undefined) {
+          years = Number(yearsRaw);
+          if (!Number.isFinite(years) || years <= 0) {
+            printError('--years must be a positive number');
+            process.exit(1);
+          }
+        }
+        await runReportsAnalytics(client, {
+          program,
+          years,
+          since: readOptionalString(options.since, '--since'),
+          until: readOptionalString(options.until, '--until'),
+          outputDir: options.outputDir,
+          title: readOptionalString(options.title, '--title'),
           json: options.json,
         });
       } else {

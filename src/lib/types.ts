@@ -55,6 +55,10 @@ export interface ReportFilterOptions extends PaginationOptions {
   state?: ReportStateValue | ReportStateValue[];
   program?: string | string[];
   severity?: string[];
+  /** Only include reports created after this ISO-8601 timestamp. */
+  createdAfter?: string;
+  /** Only include reports created before this ISO-8601 timestamp. */
+  createdBefore?: string;
 }
 
 export interface PaginatedResponse<T> {
@@ -98,6 +102,16 @@ interface RelationshipResource {
   attributes?: {
     handle?: string;
     username?: string;
+    reputation?: number | null;
+    name?: string | null;
+    external_id?: string | null;
+    asset_identifier?: string | null;
+    asset_type?: string | null;
+    eligible_for_bounty?: boolean;
+    max_severity?: string | null;
+    rating?: string | null;
+    calculation_method?: string | null;
+    created_at?: string | null;
   };
 }
 
@@ -149,13 +163,23 @@ export interface Report {
   attributes: {
     title: string;
     state: ReportStateValue;
+    main_state?: ReportStateValue | null;
     created_at: string;
     submitted_at: string;
     vulnerability_information: string;
     triaged_at: string | null;
     closed_at: string | null;
+    disclosed_at?: string | null;
+    bounty_awarded_at?: string | null;
+    swag_awarded_at?: string | null;
     last_activity_at: string | null;
     first_program_activity_at: string | null;
+    last_program_activity_at?: string | null;
+    last_reporter_activity_at?: string | null;
+    last_public_activity_at?: string | null;
+    reporter_agreed_on_going_public_at?: string | null;
+    cve_ids?: string[];
+    source?: string | null;
     severity_rating: string | null;
   };
   relationships: {
@@ -163,6 +187,30 @@ export interface Report {
     reporter?: { data: RelationshipResource };
     activities?: { data: Activity[] };
     attachments?: { data: Attachment[] };
+    severity?: { data?: RelationshipResource };
+    weakness?: { data?: RelationshipResource };
+    structured_scope?: { data?: RelationshipResource };
+    bounties?: {
+      data?: Array<{
+        id: string;
+        type: string;
+        attributes?: {
+          amount?: string;
+          bonus_amount?: string;
+          awarded_amount?: string;
+          awarded_bonus_amount?: string;
+          awarded_currency?: string | null;
+          created_at?: string | null;
+        };
+      }>;
+    };
+    inboxes?: {
+      data?: Array<{
+        id: string;
+        type: string;
+        attributes?: { name?: string | null };
+      }>;
+    };
   };
 }
 

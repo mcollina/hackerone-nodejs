@@ -5,7 +5,7 @@ A TypeScript client library and CLI for the [HackerOne API](https://api.hackeron
 ## Features
 
 - ESM TypeScript library for HackerOne API v1
-- CLI for programs, reports, and downloads
+- CLI for programs, reports, downloads, and analytics reports
 - Basic-auth API token support via environment variables
 - Pagination helpers for reports and activities
 - Report export to JSON and Markdown
@@ -77,6 +77,7 @@ hackerone <command> [options]
 | `reports show <id>` | Show report details |
 | `reports comment <id>` | Post a comment on a report |
 | `reports state <id> <state>` | Change a report's state; the message is visible to the reporter |
+| `reports analytics --program <handle>` | Build a dashboard, SVG charts, and CSV for a program |
 | `download <id>` | Download one report and its attachments |
 | `download --program <handle>` | Download all reports from a program |
 
@@ -90,7 +91,11 @@ hackerone <command> [options]
 | `--program <handle>` | Filter by program handle |
 | `--state <state>` | Filter by state; can be repeated |
 | `--severity <level>` | Filter by severity; can be repeated |
-| `--output-dir <path>` | Download directory, default `./reports` |
+| `--output-dir <path>` | Output directory; defaults to `./reports` for downloads and `./<program>-analytics` for analytics |
+| `--years <n>` | Number of years for `reports analytics`, default `3` |
+| `--since <date>` | Start date for `reports analytics` (ISO-8601); overrides `--years` |
+| `--until <date>` | End date for `reports analytics` (ISO-8601); default now |
+| `--title <text>` | Dashboard title for `reports analytics` |
 | `--message <text>` | Message for `reports comment` (required) and `reports state` |
 | `--message-file <path>` | Read the message from a file, or `-` for stdin |
 | `--internal` | Post an internal (team-only) comment |
@@ -155,6 +160,9 @@ hackerone download 12345 --program myprogram --output-dir ./downloads
 
 # Download all triaged reports for a program
 hackerone download --program myprogram --state triaged
+
+# Build an analytics dashboard, SVG charts, and CSV for a program
+hackerone reports analytics --program myprogram --years 2 --output-dir ./analytics
 ```
 
 Downloads are written as:
@@ -170,6 +178,26 @@ reports/
 ```
 
 Reporters choose attachment file names, so each file is saved as its attachment ID, a dash, and the file name with folder parts and unsafe characters removed. Two attachments with the same name stay separate, and no name can write outside `attachments/`. A failed or expired download raises an error instead of saving the error response as the file.
+
+### Analytics reports
+
+`reports analytics` fetches all reports for a program created in the requested range and writes a self-contained report to the output directory:
+
+```text
+analytics/
+  <program>-dashboard.html
+  <program>-monthly-stats.csv
+  reports-received-by-month.svg
+  outcomes-by-created-month.svg
+  published-by-disclosure-month.svg
+  published-rate-by-created-month.svg
+  duplicate-rate-by-created-month.svg
+  latency-and-received-reports.svg
+```
+
+The dashboard embeds the full fetched dataset and recomputes statistics and charts in the browser when you change the time window. The selector rounds to complete calendar months. Partial calendar months at the start or end of the dataset (including the current month) are excluded from all statistics and charts. Each SVG chart has hover tooltips with the underlying values, and CSV downloads are generated from the same statistics as the charts.
+
+Metrics include report volume by creation month, current outcomes by state, published reports and published rate, duplicate rate, and triage, first-response, and remediation latency (median and p90).
 
 ## Library usage
 

@@ -36,6 +36,14 @@ export async function listReports(
     params['filter[severity][]'] = options.severity;
   }
 
+  // Date filters use strict comparisons (__gt / __lt), matching the API.
+  if (options?.createdAfter) {
+    params['filter[created_at__gt]'] = options.createdAfter;
+  }
+  if (options?.createdBefore) {
+    params['filter[created_at__lt]'] = options.createdBefore;
+  }
+
   return client.request<PaginatedResponse<Report>>('GET', '/reports', params);
 }
 

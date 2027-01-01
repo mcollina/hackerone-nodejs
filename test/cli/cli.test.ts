@@ -10,7 +10,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import type { AddressInfo } from 'node:net';
 
@@ -19,6 +19,90 @@ const cliPath = join(
   dirname(fileURLToPath(import.meta.url)),
   '../../src/cli/index.ts'
 );
+
+const analyticsReports = [
+  {
+    id: '101',
+    type: 'report',
+    attributes: {
+      title: 'Resolved report',
+      state: 'resolved',
+      created_at: '2024-01-10T00:00:00.000Z',
+      submitted_at: '2024-01-10T00:00:00.000Z',
+      vulnerability_information: 'Resolved finding',
+      triaged_at: '2024-01-11T00:00:00.000Z',
+      closed_at: '2024-01-15T00:00:00.000Z',
+      disclosed_at: '2024-02-01T00:00:00.000Z',
+      last_activity_at: '2024-01-15T00:00:00.000Z',
+      first_program_activity_at: '2024-01-10T00:15:00.000Z',
+      severity_rating: 'high',
+    },
+    relationships: {
+      program: {
+        data: {
+          id: 'p1',
+          type: 'program',
+          attributes: { handle: 'myprogram' },
+        },
+      },
+      severity: { data: { id: 's1', type: 'severity', attributes: { rating: 'high' } } },
+    },
+  },
+  {
+    id: '102',
+    type: 'report',
+    attributes: {
+      title: 'Duplicate report',
+      state: 'duplicate',
+      created_at: '2024-01-20T00:00:00.000Z',
+      submitted_at: '2024-01-20T00:00:00.000Z',
+      vulnerability_information: 'Duplicate finding',
+      triaged_at: null,
+      closed_at: '2024-01-21T00:00:00.000Z',
+      disclosed_at: null,
+      last_activity_at: '2024-01-21T00:00:00.000Z',
+      first_program_activity_at: null,
+      severity_rating: 'medium',
+    },
+    relationships: {
+      program: {
+        data: {
+          id: 'p1',
+          type: 'program',
+          attributes: { handle: 'myprogram' },
+        },
+      },
+      severity: { data: { id: 's2', type: 'severity', attributes: { rating: 'medium' } } },
+    },
+  },
+  {
+    id: '103',
+    type: 'report',
+    attributes: {
+      title: 'New report',
+      state: 'new',
+      created_at: '2024-02-05T00:00:00.000Z',
+      submitted_at: '2024-02-05T00:00:00.000Z',
+      vulnerability_information: 'New finding',
+      triaged_at: null,
+      closed_at: null,
+      disclosed_at: null,
+      last_activity_at: '2024-02-05T00:30:00.000Z',
+      first_program_activity_at: '2024-02-05T00:30:00.000Z',
+      severity_rating: 'low',
+    },
+    relationships: {
+      program: {
+        data: {
+          id: 'p1',
+          type: 'program',
+          attributes: { handle: 'myprogram' },
+        },
+      },
+      severity: { data: { id: 's3', type: 'severity', attributes: { rating: 'low' } } },
+    },
+  },
+];
 
 /**
  * CLI harness.
@@ -32,6 +116,7 @@ describe('CLI', () => {
   let server: Server;
   let baseUrl: string;
   let requestBodies: string[] = [];
+  let requestUrls: string[] = [];
   let tmp: string;
 
   before(async () => {
@@ -42,6 +127,7 @@ describe('CLI', () => {
       });
       req.on('end', () => {
         requestBodies.push(body);
+        requestUrls.push(req.url ?? '');
         handleRequest(req, res, body);
       });
     });
@@ -62,6 +148,7 @@ describe('CLI', () => {
 
   beforeEach(() => {
     requestBodies = [];
+    requestUrls = [];
   });
 
   function handleRequest(
@@ -70,6 +157,22 @@ describe('CLI', () => {
     body: string
   ): void {
     const path = req.url ?? '';
+
+    if (req.method === 'GET' && path.startsWith('/v1/reports')) {
+      const url = new URL(path, 'http://localhost');
+      const page = Number(url.searchParams.get('page[number]') ?? '1');
+      const pageSize = 2;
+      const start = (page - 1) * pageSize;
+      const data = analyticsReports.slice(start, start + pageSize);
+      const links =
+        page === 1
+          ? { self: path, next: '/v1/reports?page[number]=2' }
+          : { self: path };
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ data, links }));
+      return;
+    }
+
     if (
       req.method === 'POST' &&
       /^\/v1\/reports\/[^/]+\/activities$/.test(path)
@@ -537,6 +640,160 @@ describe('CLI', () => {
       assert.strictEqual(code, 1);
       assert.match(stderr, /Missing original report ID/);
       assert.strictEqual(requestBodies.length, 0);
+    });
+  });
+
+  describe('reports analytics', () => {
+    it('fetches paginated reports and writes dashboard, SVG charts, and CSV', async () => {
+      const outDir = join(tmp, 'analytics');
+      const { stdout, stderr, code } = await runCli([
+        'reports',
+        'analytics',
+        '--program',
+        'myprogram',
+        '--since',
+        '2024-01-01T00:00:00Z',
+        '--until',
+        '2024-03-01T00:00:00Z',
+        '--output-dir',
+        outDir,
+        '--json',
+      ]);
+
+      assert.strictEqual(code, 0, stderr);
+      const parsed = JSON.parse(stdout);
+      assert.strictEqual(parsed.program, 'myprogram');
+      assert.strictEqual(parsed.summary.reports, 3);
+      assert.strictEqual(parsed.summary.published, 1);
+      assert.strictEqual(parsed.summary.duplicates, 1);
+      assert.strictEqual(parsed.summary.months, 2);
+      assert.deepStrictEqual(parsed.summary.range, {
+        since: '2024-01',
+        until: '2024-02',
+      });
+      assert.strictEqual(parsed.charts.length, 6);
+
+      const files = await readdir(outDir);
+      assert.ok(files.includes('myprogram-dashboard.html'));
+      assert.ok(files.includes('myprogram-monthly-stats.csv'));
+      assert.ok(files.includes('reports-received-by-month.svg'));
+      assert.ok(files.includes('outcomes-by-created-month.svg'));
+      assert.ok(files.includes('published-by-disclosure-month.svg'));
+      assert.ok(files.includes('published-rate-by-created-month.svg'));
+      assert.ok(files.includes('duplicate-rate-by-created-month.svg'));
+      assert.ok(files.includes('latency-and-received-reports.svg'));
+
+      const html = await readFile(
+        join(outDir, 'myprogram-dashboard.html'),
+        'utf8'
+      );
+      assert.match(html, /HackerOne myprogram program — HackerOne analytics/);
+      assert.match(html, /id="h1-dataset"/);
+      assert.match(html, /initDashboard\(\)/);
+      assert.ok(html.includes('"program":"myprogram"'));
+
+      const csv = await readFile(
+        join(outDir, 'myprogram-monthly-stats.csv'),
+        'utf8'
+      );
+      assert.match(csv, /2024-01/);
+      assert.match(csv, /2024-02/);
+
+      const svg = await readFile(
+        join(outDir, 'reports-received-by-month.svg'),
+        'utf8'
+      );
+      assert.match(svg, /<title>/);
+
+      assert.strictEqual(requestUrls.length, 2);
+      const first = new URL(requestUrls[0], 'http://localhost');
+      assert.strictEqual(first.searchParams.get('filter[program][]'), 'myprogram');
+      assert.strictEqual(
+        first.searchParams.get('filter[created_at__gt]'),
+        '2024-01-01T00:00:00.000Z'
+      );
+      assert.strictEqual(
+        first.searchParams.get('filter[created_at__lt]'),
+        '2024-03-01T00:00:00.000Z'
+      );
+      assert.strictEqual(first.searchParams.get('page[number]'), '1');
+      const second = new URL(requestUrls[1], 'http://localhost');
+      assert.strictEqual(second.searchParams.get('page[number]'), '2');
+    });
+
+    it('supports a custom title and prints a text summary', async () => {
+      const outDir = join(tmp, 'analytics-text');
+      const { stdout, stderr, code } = await runCli([
+        'reports',
+        'analytics',
+        '--program',
+        'myprogram',
+        '--since',
+        '2024-01-01T00:00:00Z',
+        '--until',
+        '2024-03-01T00:00:00Z',
+        '--output-dir',
+        outDir,
+        '--title',
+        'My custom dashboard',
+      ]);
+
+      assert.strictEqual(code, 0, stderr);
+      assert.match(stdout, /Wrote 6 SVG charts, CSV, and dashboard/);
+      assert.match(stdout, /Reports: 3 \(open 1, closed 2\)/);
+      const html = await readFile(
+        join(outDir, 'myprogram-dashboard.html'),
+        'utf8'
+      );
+      assert.match(html, /My custom dashboard — HackerOne analytics/);
+    });
+
+    it('requires --program', async () => {
+      const { stderr, code } = await runCli(['reports', 'analytics']);
+      assert.strictEqual(code, 1);
+      assert.match(stderr, /--program <handle> is required/);
+      assert.strictEqual(requestUrls.length, 0);
+    });
+
+    it('rejects an invalid --years value', async () => {
+      const { stderr, code } = await runCli([
+        'reports',
+        'analytics',
+        '--program',
+        'myprogram',
+        '--years',
+        '0',
+      ]);
+      assert.strictEqual(code, 1);
+      assert.match(stderr, /--years must be a positive number/);
+      assert.strictEqual(requestUrls.length, 0);
+    });
+
+    it('rejects an invalid date or reversed range', async () => {
+      const invalid = await runCli([
+        'reports',
+        'analytics',
+        '--program',
+        'myprogram',
+        '--since',
+        'not-a-date',
+      ]);
+      assert.strictEqual(invalid.code, 1);
+      assert.match(invalid.stderr, /Invalid --since date/);
+
+      const reversed = await runCli([
+        'reports',
+        'analytics',
+        '--program',
+        'myprogram',
+        '--since',
+        '2024-03-01',
+        '--until',
+        '2024-01-01',
+      ]);
+      assert.strictEqual(reversed.code, 1);
+      assert.match(reversed.stderr, /--since must be before --until/);
+      assert.strictEqual(requestUrls.length, 0);
     });
   });
 

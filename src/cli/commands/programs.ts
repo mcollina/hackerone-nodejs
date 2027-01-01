@@ -1,6 +1,10 @@
 import type { HackerOneClient } from '../../lib/client.ts';
 import { listPrograms, getProgram, listStructuredScopes } from '../../lib/programs.ts';
 import {
+  listHackerStructuredScopes,
+  listHackerWeaknesses,
+} from '../../lib/hacker.ts';
+import {
   formatProgram,
   formatProgramDetailed,
   formatTable,
@@ -94,6 +98,89 @@ export async function runProgramsShow(
         ]);
         console.log(formatTable(headers, rows));
       }
+    }
+  } catch (err) {
+    printError(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  }
+}
+
+// The two commands below use the Hacker API and list the IDs that
+// `reports create` accepts.
+
+export async function runProgramsWeaknesses(
+  client: HackerOneClient,
+  handle: string,
+  options: ProgramsListOptions
+): Promise<void> {
+  try {
+    const response = await listHackerWeaknesses(client, handle, {
+      page: options.page,
+      pageSize: options.limit,
+    });
+
+    if (options.json) {
+      printJson(response);
+      return;
+    }
+
+    if (response.data.length === 0) {
+      console.log('No weaknesses found.');
+      return;
+    }
+
+    const headers = ['ID', 'External ID', 'Name'];
+    const rows = response.data.map((w) => [
+      w.id,
+      w.attributes.external_id ?? '',
+      w.attributes.name,
+    ]);
+
+    console.log(formatTable(headers, rows));
+
+    if (response.links?.next) {
+      console.log(`\nPage ${options.page ?? 1} - more results available`);
+    }
+  } catch (err) {
+    printError(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  }
+}
+
+export async function runProgramsScopes(
+  client: HackerOneClient,
+  handle: string,
+  options: ProgramsListOptions
+): Promise<void> {
+  try {
+    const response = await listHackerStructuredScopes(client, handle, {
+      page: options.page,
+      pageSize: options.limit,
+    });
+
+    if (options.json) {
+      printJson(response);
+      return;
+    }
+
+    if (response.data.length === 0) {
+      console.log('No structured scopes found.');
+      return;
+    }
+
+    const headers = ['ID', 'Asset', 'Type', 'Submission', 'Max Severity'];
+    const rows = response.data.map((s) => [
+      s.id,
+      s.attributes.asset_identifier,
+      s.attributes.asset_type,
+      s.attributes.eligible_for_submission ? 'Yes' : 'No',
+      s.attributes.max_severity ?? '',
+    ]);
+
+    console.log(formatTable(headers, rows));
+
+    if (response.links?.next) {
+      console.log(`\nPage ${options.page ?? 1} - more results available`);
     }
   } catch (err) {
     printError(err instanceof Error ? err.message : String(err));

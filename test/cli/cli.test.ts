@@ -364,9 +364,11 @@ describe('CLI', () => {
       res.writeHead(201, { 'content-type': 'application/json' });
       res.end(
         JSON.stringify({
-          id: stateChange[1],
-          type: 'report',
-          attributes: { state: parsed.data?.attributes?.state },
+          data: {
+            id: stateChange[1],
+            type: 'report',
+            attributes: { state: parsed.data?.attributes?.state },
+          },
         })
       );
       return;

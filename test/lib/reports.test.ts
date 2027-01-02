@@ -349,7 +349,7 @@ describe('Reports API', () => {
         .intercept({ path: '/v1/reports/12345/state_changes', method: 'POST' })
         .reply(201, (opts) => {
           sent = JSON.parse(String(opts.body));
-          return reportFixture.data;
+          return { data: reportFixture.data };
         });
 
       const report = await changeReportState(client, 12345, ReportState.Triaged, {
@@ -373,8 +373,10 @@ describe('Reports API', () => {
         .reply(201, (opts) => {
           sent = JSON.parse(String(opts.body));
           return {
-            ...reportFixture.data,
-            attributes: { ...reportFixture.data.attributes, state: 'resolved' },
+            data: {
+              ...reportFixture.data,
+              attributes: { ...reportFixture.data.attributes, state: 'resolved' },
+            },
           };
         });
 
@@ -394,7 +396,7 @@ describe('Reports API', () => {
         .intercept({ path: '/v1/reports/12345/state_changes', method: 'POST' })
         .reply(201, (opts) => {
           sent = JSON.parse(String(opts.body));
-          return reportFixture.data;
+          return { data: reportFixture.data };
         });
 
       await changeReportState(client, 12345, ReportState.Duplicate, {
@@ -423,7 +425,7 @@ describe('Reports API', () => {
         .intercept({ path: '/v1/reports/12345/state_changes', method: 'POST' })
         .reply(201, (opts) => {
           sent = JSON.parse(String(opts.body));
-          return reportFixture.data;
+          return { data: reportFixture.data };
         });
 
       await changeReportState(client, 12345, ReportState.PendingProgramReview);

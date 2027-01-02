@@ -117,6 +117,7 @@ describe('CLI', () => {
   let baseUrl: string;
   let requestBodies: string[] = [];
   let requestUrls: string[] = [];
+  let requestAuth: Array<string | undefined> = [];
   let tmp: string;
 
   before(async () => {
@@ -128,6 +129,7 @@ describe('CLI', () => {
       req.on('end', () => {
         requestBodies.push(body);
         requestUrls.push(req.url ?? '');
+        requestAuth.push(req.headers.authorization);
         handleRequest(req, res, body);
       });
     });
@@ -149,6 +151,7 @@ describe('CLI', () => {
   beforeEach(() => {
     requestBodies = [];
     requestUrls = [];
+    requestAuth = [];
   });
 
   function handleRequest(
@@ -157,6 +160,91 @@ describe('CLI', () => {
     body: string
   ): void {
     const path = req.url ?? '';
+
+    if (req.method === 'POST' && path === '/v1/hackers/reports') {
+      const parsed = body ? JSON.parse(body) : {};
+      const attributes: Record<string, unknown> =
+        parsed.data?.attributes ?? {};
+      if (attributes.team_handle === 'closedprogram') {
+        res.writeHead(422, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            errors: [{ status: 422, detail: 'Team does not accept reports' }],
+          })
+        );
+        return;
+      }
+      res.writeHead(201, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          data: {
+            id: '1337',
+            type: 'report',
+            attributes: {
+              title: attributes.title,
+              state: 'new',
+              created_at: '2024-01-18T09:00:00.000Z',
+              vulnerability_information: attributes.vulnerability_information,
+            },
+          },
+        })
+      );
+      return;
+    }
+
+    if (
+      req.method === 'GET' &&
+      path.startsWith('/v1/hackers/programs/myprogram/weaknesses')
+    ) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          data: [
+            {
+              id: '60',
+              type: 'weakness',
+              attributes: {
+                name: 'Cross-site Scripting (XSS) - Generic',
+                description: 'XSS',
+                external_id: 'cwe-79',
+                created_at: '2016-02-02T04:05:06.000Z',
+              },
+            },
+          ],
+          links: {},
+        })
+      );
+      return;
+    }
+
+    if (
+      req.method === 'GET' &&
+      path.startsWith('/v1/hackers/programs/myprogram/structured_scopes')
+    ) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          data: [
+            {
+              id: '1234',
+              type: 'structured-scope',
+              attributes: {
+                asset_type: 'URL',
+                asset_identifier: 'https://example.com',
+                eligible_for_bounty: true,
+                eligible_for_submission: true,
+                instruction: null,
+                max_severity: 'critical',
+                created_at: '2016-02-02T04:05:06.000Z',
+                updated_at: '2016-02-02T04:05:06.000Z',
+              },
+            },
+          ],
+          links: {},
+        })
+      );
+      return;
+    }
 
     if (req.method === 'GET' && path.startsWith('/v1/reports')) {
       const url = new URL(path, 'http://localhost');
@@ -640,6 +728,307 @@ describe('CLI', () => {
       assert.strictEqual(code, 1);
       assert.match(stderr, /Missing original report ID/);
       assert.strictEqual(requestBodies.length, 0);
+    });
+  });
+
+  describe('reports create', () => {
+    const basic = (user: string) =>
+      'Basic ' + Buffer.from(`${user}:test-token`).toString('base64');
+
+    async function bodyFile(content = '## Summary\n\nSteps to reproduce.\n') {
+      const file = join(tmp, 'report.md');
+      await writeFile(file, content);
+      return file;
+    }
+
+    it('submits a report and prints its id and URL', async () => {
+      const { stdout, stderr, code } = await runCli(
+        [
+          'reports',
+          'create',
+          '--program',
+          'myprogram',
+          '--title',
+          'XSS in search',
+          '--body-file',
+          await bodyFile(),
+          '--impact',
+          'Session theft',
+          '--severity',
+          'medium',
+          '--weakness-id',
+          '60',
+          '--scope-id',
+          '1234',
+          '--custom-field',
+          '7=a=b',
+        ],
+        { HACKERONE_USERNAME: 'reporter' }
+      );
+
+      assert.strictEqual(code, 0, stderr);
+      assert.match(stdout, /Report 1337 created: https:\/\/hackerone\.com\/reports\/1337/);
+      assert.deepStrictEqual(requestUrls, ['/v1/hackers/reports']);
+      assert.deepStrictEqual(requestAuth, [basic('reporter')]);
+      assert.deepStrictEqual(JSON.parse(requestBodies[0]), {
+        data: {
+          type: 'report',
+          attributes: {
+            team_handle: 'myprogram',
+            title: 'XSS in search',
+            vulnerability_information: '## Summary\n\nSteps to reproduce.',
+            impact: 'Session theft',
+            severity_rating: 'medium',
+            weakness_id: 60,
+            structured_scope_id: 1234,
+            custom_field_values: [
+              { custom_field_attribute_id: 7, value: 'a=b' },
+            ],
+          },
+        },
+      });
+    });
+
+    it('reads the body from stdin and the impact from a file, with --json', async () => {
+      const impactFile = join(tmp, 'impact.md');
+      await writeFile(impactFile, 'Impact from a file\n');
+
+      const { stdout, stderr, code } = await runCli(
+        [
+          'reports',
+          'create',
+          '--program',
+          'myprogram',
+          '--title',
+          'XSS in search',
+          '--body-file',
+          '-',
+          '--impact-file',
+          impactFile,
+          '--json',
+        ],
+        {},
+        'Body from stdin\n'
+      );
+
+      assert.strictEqual(code, 0, stderr);
+      const parsed = JSON.parse(stdout);
+      assert.strictEqual(parsed.id, '1337');
+      assert.strictEqual(parsed.url, 'https://hackerone.com/reports/1337');
+      assert.strictEqual(parsed.report.attributes.state, 'new');
+      const sent = JSON.parse(requestBodies[0]);
+      assert.strictEqual(
+        sent.data.attributes.vulnerability_information,
+        'Body from stdin'
+      );
+      assert.strictEqual(sent.data.attributes.impact, 'Impact from a file');
+    });
+
+    it('resolves the username from the documented variables in order', async () => {
+      const args = [
+        'reports',
+        'create',
+        '--program',
+        'myprogram',
+        '--title',
+        'T',
+        '--body-file',
+        await bodyFile(),
+        '--impact',
+        'I',
+      ];
+
+      // The harness always sets HACKERONE_API_IDENTIFIER=test. Blank the
+      // others in case the developer's shell defines them.
+      const none = {
+        HACKERONE_USERNAME: '',
+        HACKERONE_USER: '',
+        HACKERONE_user: '',
+      };
+      await runCli(args, none);
+      await runCli(args, { ...none, HACKERONE_user: 'lower' });
+      await runCli(args, {
+        ...none,
+        HACKERONE_user: 'lower',
+        HACKERONE_USER: 'upper',
+      });
+      await runCli(args, {
+        HACKERONE_user: 'lower',
+        HACKERONE_USER: 'upper',
+        HACKERONE_USERNAME: 'name',
+      });
+
+      assert.deepStrictEqual(requestAuth, [
+        basic('test'),
+        basic('lower'),
+        basic('upper'),
+        basic('name'),
+      ]);
+    });
+
+    it('prints the request body and sends nothing with --dry-run', async () => {
+      const { stdout, stderr, code } = await runCli(
+        [
+          'reports',
+          'create',
+          '--program',
+          'myprogram',
+          '--title',
+          'XSS in search',
+          '--body-file',
+          await bodyFile(),
+          '--impact',
+          'Session theft',
+          '--severity',
+          'high',
+          '--dry-run',
+        ],
+        // A dry run needs no credentials.
+        { HACKERONE_API_IDENTIFIER: '', HACKERONE_API_TOKEN: '' }
+      );
+
+      assert.strictEqual(code, 0, stderr);
+      assert.match(stderr, /Dry run: nothing was sent/);
+      assert.deepStrictEqual(JSON.parse(stdout), {
+        data: {
+          type: 'report',
+          attributes: {
+            team_handle: 'myprogram',
+            title: 'XSS in search',
+            vulnerability_information: '## Summary\n\nSteps to reproduce.',
+            impact: 'Session theft',
+            severity_rating: 'high',
+          },
+        },
+      });
+      assert.strictEqual(requestBodies.length, 0);
+    });
+
+    it('errors on missing or invalid input without sending anything', async () => {
+      const file = await bodyFile();
+      const empty = join(tmp, 'empty.md');
+      await writeFile(empty, '  \n');
+      const full = [
+        '--program',
+        'myprogram',
+        '--title',
+        'T',
+        '--body-file',
+        file,
+        '--impact',
+        'I',
+      ];
+      const without = (flag: string) => {
+        const i = full.indexOf(flag);
+        return [...full.slice(0, i), ...full.slice(i + 2)];
+      };
+
+      const cases: Array<[string[], RegExp]> = [
+        [without('--program'), /--program <handle> is required/],
+        [without('--title'), /--title <text> is required/],
+        [without('--body-file'), /--body-file <path> is required/],
+        [without('--impact'), /--impact <text> or --impact-file <path> is required/],
+        [[...full, '--impact-file', file], /either --impact or --impact-file/],
+        [[...without('--body-file'), '--body-file', empty], /is empty/],
+        [
+          [...without('--body-file'), '--body-file', join(tmp, 'missing.md')],
+          /Cannot read/,
+        ],
+        [[...full, '--severity', 'severe'], /Invalid severity: severe/],
+        [[...full, '--weakness-id', 'abc'], /Invalid weakness ID: abc/],
+        [[...full, '--scope-id', '0'], /Invalid scope ID: 0/],
+        [[...full, '--custom-field', 'nope'], /Invalid --custom-field: nope/],
+      ];
+
+      for (const [args, message] of cases) {
+        const { stderr, code } = await runCli(['reports', 'create', ...args]);
+        assert.strictEqual(code, 1, args.join(' '));
+        assert.match(stderr, message);
+      }
+      assert.strictEqual(requestBodies.length, 0);
+    });
+
+    it('errors without credentials', async () => {
+      const { stderr, code } = await runCli(
+        [
+          'reports',
+          'create',
+          '--program',
+          'myprogram',
+          '--title',
+          'T',
+          '--body-file',
+          await bodyFile(),
+          '--impact',
+          'I',
+        ],
+        {
+          HACKERONE_API_IDENTIFIER: '',
+          HACKERONE_USERNAME: '',
+          HACKERONE_USER: '',
+          HACKERONE_user: '',
+        }
+      );
+
+      assert.strictEqual(code, 1);
+      assert.match(stderr, /HACKERONE_USERNAME/);
+      assert.strictEqual(requestBodies.length, 0);
+    });
+
+    it('shows the API error body when the report is rejected', async () => {
+      const { stdout, stderr, code } = await runCli([
+        'reports',
+        'create',
+        '--program',
+        'closedprogram',
+        '--title',
+        'T',
+        '--body-file',
+        await bodyFile(),
+        '--impact',
+        'I',
+      ]);
+
+      assert.strictEqual(code, 1);
+      assert.strictEqual(stdout, '');
+      assert.match(stderr, /422/);
+      assert.match(stderr, /Team does not accept reports/);
+    });
+  });
+
+  describe('programs weaknesses and scopes', () => {
+    it('lists weakness ids', async () => {
+      const { stdout, stderr, code } = await runCli(
+        ['programs', 'weaknesses', 'myprogram'],
+        { HACKERONE_USERNAME: 'reporter' }
+      );
+
+      assert.strictEqual(code, 0, stderr);
+      assert.match(stdout, /60\s+cwe-79\s+Cross-site Scripting/);
+      assert.deepStrictEqual(requestUrls, [
+        '/v1/hackers/programs/myprogram/weaknesses',
+      ]);
+    });
+
+    it('lists structured scope ids', async () => {
+      const { stdout, stderr, code } = await runCli([
+        'programs',
+        'scopes',
+        'myprogram',
+        '--limit',
+        '100',
+      ]);
+
+      assert.strictEqual(code, 0, stderr);
+      assert.match(stdout, /1234\s+https:\/\/example\.com\s+URL/);
+      assert.match(requestUrls[0], /structured_scopes\?page(%5B|\[)size(%5D|\])=100$/);
+    });
+
+    it('requires a program handle', async () => {
+      const { stderr, code } = await runCli(['programs', 'weaknesses']);
+
+      assert.strictEqual(code, 1);
+      assert.match(stderr, /Program handle required/);
     });
   });
 

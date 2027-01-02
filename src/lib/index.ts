@@ -17,9 +17,15 @@ export type {
   ReportStateInfo,
   CreateCommentOptions,
   ChangeStateOptions,
+  SeverityRating,
+  CustomFieldValue,
+  CreateReportOptions,
+  CreateReportRequest,
+  HackerReport,
+  Weakness,
 } from './types.ts';
 
-export { ReportState } from './types.ts';
+export { ReportState, severityRatings } from './types.ts';
 
 // Report states
 export {
@@ -52,6 +58,15 @@ export {
   listAllReports,
   changeReportState,
 } from './reports.ts';
+
+// Hacker API (reporter side)
+export {
+  createReport,
+  buildCreateReportRequest,
+  reportUrl,
+  listHackerWeaknesses,
+  listHackerStructuredScopes,
+} from './hacker.ts';
 
 // Activities API
 export {

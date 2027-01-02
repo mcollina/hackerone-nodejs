@@ -1,18 +1,30 @@
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { HackerOneClient } from '../lib/client.ts';
-import { ReportState, type ReportStateValue } from '../lib/types.ts';
+import {
+  ReportState,
+  severityRatings,
+  type CustomFieldValue,
+  type ReportStateValue,
+  type SeverityRating,
+} from '../lib/types.ts';
 import {
   changeableReportStates,
   isChangeableReportState,
   reportStates,
 } from '../lib/states.ts';
-import { runProgramsList, runProgramsShow } from './commands/programs.ts';
+import {
+  runProgramsList,
+  runProgramsShow,
+  runProgramsWeaknesses,
+  runProgramsScopes,
+} from './commands/programs.ts';
 import {
   runReportsList,
   runReportsShow,
   runReportsComment,
   runReportsState,
+  runReportsCreate,
 } from './commands/reports.ts';
 import { runReportsAnalytics } from './commands/analytics.ts';
 import { runDownloadReport, runDownloadBulk } from './commands/download.ts';
@@ -27,11 +39,15 @@ Usage:
 Commands:
   programs list             List your programs
   programs show <id>        Show program details
+  programs weaknesses <handle>
+                            List a program's weaknesses (Hacker API)
+  programs scopes <handle>  List a program's structured scopes (Hacker API)
   reports list              List reports
   reports show <id>         Show report details
   reports comment <id>      Post a comment on a report
   reports state <id> <state>
                             Change a report's state (message visible to reporter)
+  reports create            Submit a new report as a reporter (Hacker API)
   reports analytics         Build an analytics dashboard, SVG charts, and CSV
   download <id>             Download a report with attachments
   download --program <h>    Download all reports from a program
@@ -60,6 +76,20 @@ Reports Options:
   --original-report-id <id> Original report when changing the state to
                             duplicate
 
+Reports Create Options (Hacker API):
+  --program <handle>        Program that receives the report (required)
+  --title <text>            Report title (required)
+  --body-file <path>        Vulnerability information, Markdown (required;
+                            "-" for stdin)
+  --impact <text>           Security impact (this or --impact-file required)
+  --impact-file <path>      Read the impact from a file ("-" for stdin)
+  --severity <rating>       none, low, medium, high, or critical
+  --weakness-id <id>        Weakness ID; see programs weaknesses
+  --scope-id <id>           Structured scope ID; see programs scopes
+  --custom-field <id>=<value>
+                            Answer a program's custom field (can be repeated)
+  --dry-run                 Print the request body and send nothing
+
 Analytics Options:
   --program <handle>        Program handle (required)
   --years <n>               Number of years to fetch (default: 3)
@@ -80,6 +110,11 @@ ${formatReportStates()}
 Environment:
   HACKERONE_API_IDENTIFIER  API identifier (required)
   HACKERONE_API_TOKEN       API token (required)
+  HACKERONE_USERNAME        Reporter's API username, for Hacker API commands
+                            (reports create, programs weaknesses, programs
+                            scopes). Falls back to HACKERONE_USER, then
+                            HACKERONE_user, then HACKERONE_API_IDENTIFIER.
+                            HACKERONE_API_TOKEN is then the reporter's token.
 
 Examples:
   hackerone programs list
@@ -94,6 +129,10 @@ Examples:
   hackerone reports state 12345 triaged --message-file reply.md
   hackerone reports state 12345 informative --message "Accepted risk"
   hackerone reports state 12345 duplicate --message "Already reported" --original-report-id 11111
+  hackerone programs weaknesses myprogram
+  hackerone programs scopes myprogram
+  hackerone reports create --program myprogram --title "XSS in search" --body-file report.md --impact-file impact.md --severity medium --dry-run
+  hackerone reports create --program myprogram --title "XSS in search" --body-file report.md --impact "Session theft" --severity medium --weakness-id 60 --scope-id 1234
   hackerone reports analytics --program myprogram --years 2 --output-dir ./analytics
   hackerone download 12345 --output-dir ./downloads
   hackerone download --program myprogram --state triaged
@@ -145,6 +184,54 @@ function getClient(): HackerOneClient {
     apiIdentifier,
     apiToken,
     baseUrl: process.env.HACKERONE_BASE_URL,
+  });
+}
+
+// Hacker API commands authenticate as a reporter: the API username with the
+// reporter's API token.
+function getHackerClient(): HackerOneClient {
+  const username =
+    process.env.HACKERONE_USERNAME ||
+    process.env.HACKERONE_USER ||
+    process.env.HACKERONE_user ||
+    process.env.HACKERONE_API_IDENTIFIER;
+  const apiToken = process.env.HACKERONE_API_TOKEN;
+
+  if (!username || !apiToken) {
+    printError(
+      'HACKERONE_USERNAME (or HACKERONE_API_IDENTIFIER) and HACKERONE_API_TOKEN environment variables are required'
+    );
+    process.exit(1);
+  }
+
+  return new HackerOneClient({
+    apiIdentifier: username,
+    apiToken,
+    baseUrl: process.env.HACKERONE_BASE_URL,
+  });
+}
+
+function readTextFile(path: string): string {
+  try {
+    return readFileSync(path === '-' ? 0 : path, 'utf8').trim();
+  } catch (err) {
+    printError(
+      `Cannot read ${path === '-' ? 'stdin' : path}: ${err instanceof Error ? err.message : String(err)}`
+    );
+    process.exit(1);
+  }
+}
+
+function parseCustomFields(values: Array<string | boolean>): CustomFieldValue[] {
+  return values.map((value) => {
+    const match = typeof value === 'string' ? /^(\d+)=(.*)$/s.exec(value) : null;
+    if (!match || Number(match[1]) <= 0) {
+      printError(
+        `Invalid --custom-field${typeof value === 'string' ? `: ${value}` : ''}. Use <id>=<value>`
+      );
+      process.exit(1);
+    }
+    return { customFieldAttributeId: Number(match[1]), value: match[2] };
   });
 }
 
@@ -212,6 +299,13 @@ interface ParsedOptions {
   since: string | boolean | undefined;
   until: string | boolean | undefined;
   title: string | boolean | undefined;
+  bodyFile: string | boolean | undefined;
+  impact: string | boolean | undefined;
+  impactFile: string | boolean | undefined;
+  weaknessId: string | boolean | undefined;
+  scopeId: string | boolean | undefined;
+  customFields: Array<string | boolean>;
+  dryRun: boolean;
 }
 
 function readOptionalString(
@@ -249,6 +343,13 @@ function parseOptions(args: string[]): { options: ParsedOptions; positionals: st
       since: { type: 'string' },
       until: { type: 'string' },
       title: { type: 'string' },
+      'body-file': { type: 'string' },
+      impact: { type: 'string' },
+      'impact-file': { type: 'string' },
+      'weakness-id': { type: 'string' },
+      'scope-id': { type: 'string' },
+      'custom-field': { type: 'string', multiple: true, default: [] },
+      'dry-run': { type: 'boolean', default: false },
     },
     allowPositionals: true,
     strict: false,
@@ -275,9 +376,127 @@ function parseOptions(args: string[]): { options: ParsedOptions; positionals: st
       since: values.since as string | boolean | undefined,
       until: values.until as string | boolean | undefined,
       title: values.title as string | boolean | undefined,
+      bodyFile: values['body-file'] as string | boolean | undefined,
+      impact: values.impact as string | boolean | undefined,
+      impactFile: values['impact-file'] as string | boolean | undefined,
+      weaknessId: values['weakness-id'] as string | boolean | undefined,
+      scopeId: values['scope-id'] as string | boolean | undefined,
+      customFields: values['custom-field'] as Array<string | boolean>,
+      dryRun: values['dry-run'] as boolean,
     },
     positionals,
   };
+}
+
+// Runs a Hacker API command. Returns false when the command is not one.
+async function runHackerCommand(
+  command: string,
+  subcommand: string | undefined,
+  options: ParsedOptions,
+  positionals: string[]
+): Promise<boolean> {
+  if (
+    command === 'programs' &&
+    (subcommand === 'weaknesses' || subcommand === 'scopes')
+  ) {
+    const handle = positionals[0];
+    if (!handle) {
+      printError('Program handle required');
+      process.exit(1);
+    }
+    const run =
+      subcommand === 'weaknesses' ? runProgramsWeaknesses : runProgramsScopes;
+    await run(getHackerClient(), handle, {
+      page: options.page ? parseInt(options.page, 10) : undefined,
+      limit: options.limit ? parseInt(options.limit, 10) : undefined,
+      json: options.json,
+    });
+    return true;
+  }
+
+  if (command === 'reports' && subcommand === 'create') {
+    if (options.program.length !== 1 || typeof options.program[0] !== 'string') {
+      printError('A single --program <handle> is required to create a report');
+      process.exit(1);
+    }
+    const title = readOptionalString(options.title, '--title');
+    if (!title?.trim()) {
+      printError('--title <text> is required to create a report');
+      process.exit(1);
+    }
+    const bodyFile = readOptionalString(options.bodyFile, '--body-file');
+    if (!bodyFile) {
+      printError('--body-file <path> is required to create a report');
+      process.exit(1);
+    }
+    const impactText = readOptionalString(options.impact, '--impact');
+    const impactFile = readOptionalString(options.impactFile, '--impact-file');
+    if (impactText !== undefined && impactFile !== undefined) {
+      printError('Use either --impact or --impact-file, not both');
+      process.exit(1);
+    }
+    if (impactText === undefined && impactFile === undefined) {
+      printError(
+        '--impact <text> or --impact-file <path> is required to create a report'
+      );
+      process.exit(1);
+    }
+    if (bodyFile === '-' && impactFile === '-') {
+      printError('Only one of --body-file and --impact-file can read stdin');
+      process.exit(1);
+    }
+    if (options.severity.length > 1) {
+      printError('reports create accepts a single --severity');
+      process.exit(1);
+    }
+    const severity = options.severity[0];
+    if (
+      severity !== undefined &&
+      !severityRatings.includes(severity as SeverityRating)
+    ) {
+      printError(
+        `Invalid severity: ${severity}. Valid severities: ${severityRatings.join(', ')}`
+      );
+      process.exit(1);
+    }
+    const [weaknessId] =
+      options.weaknessId === undefined
+        ? []
+        : parseIds([options.weaknessId], 'weakness ID');
+    const [structuredScopeId] =
+      options.scopeId === undefined
+        ? []
+        : parseIds([options.scopeId], 'scope ID');
+    const customFieldValues = parseCustomFields(options.customFields);
+
+    const vulnerabilityInformation = readTextFile(bodyFile);
+    if (!vulnerabilityInformation) {
+      printError(`--body-file ${bodyFile} is empty`);
+      process.exit(1);
+    }
+    const impact =
+      impactFile !== undefined ? readTextFile(impactFile) : impactText!.trim();
+    if (!impact) {
+      printError('The impact is empty');
+      process.exit(1);
+    }
+
+    await runReportsCreate(getHackerClient, {
+      program: options.program[0],
+      title,
+      vulnerabilityInformation,
+      impact,
+      severityRating: severity as SeverityRating | undefined,
+      weaknessId,
+      structuredScopeId,
+      customFieldValues,
+      dryRun: options.dryRun,
+      json: options.json,
+    });
+    return true;
+  }
+
+  return false;
 }
 
 async function main(): Promise<void> {
@@ -299,6 +518,10 @@ async function main(): Promise<void> {
     console.log(HELP);
     return;
   }
+
+  // Hacker API commands authenticate as a reporter and resolve their own
+  // credentials; see getHackerClient().
+  if (await runHackerCommand(command, subcommand, options, positionals)) return;
 
   const client = getClient();
 

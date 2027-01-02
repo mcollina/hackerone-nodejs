@@ -1,7 +1,16 @@
 import type { HackerOneClient } from '../../lib/client.ts';
 import { listReports, getReport, changeReportState } from '../../lib/reports.ts';
 import { listActivities, filterComments, createComment } from '../../lib/activities.ts';
-import type { ChangeableReportState, ReportStateValue } from '../../lib/types.ts';
+import {
+  buildCreateReportRequest,
+  createReport,
+  reportUrl,
+} from '../../lib/hacker.ts';
+import type {
+  ChangeableReportState,
+  CreateReportOptions,
+  ReportStateValue,
+} from '../../lib/types.ts';
 import {
   formatReport,
   formatReportDetailed,
@@ -185,6 +194,46 @@ export async function runReportsState(
     }
 
     console.log(`Report ${reportId} is now ${report.attributes.state}`);
+  } catch (err) {
+    printError(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  }
+}
+
+export interface ReportsCreateOptions extends CreateReportOptions {
+  /** Print the request body and send nothing. */
+  dryRun?: boolean;
+  json?: boolean;
+}
+
+/**
+ * Submit a report through the Hacker API. `getClient` is only called when the
+ * report is actually sent, so a dry run needs no credentials.
+ */
+export async function runReportsCreate(
+  getClient: () => HackerOneClient,
+  options: ReportsCreateOptions
+): Promise<void> {
+  const { dryRun, json, ...input } = options;
+
+  try {
+    if (dryRun) {
+      printJson(buildCreateReportRequest(input));
+      console.error('Dry run: nothing was sent to HackerOne.');
+      return;
+    }
+
+    // Validate before resolving credentials so input errors come first.
+    buildCreateReportRequest(input);
+    const report = await createReport(getClient(), input);
+    const url = reportUrl(report.id);
+
+    if (json) {
+      printJson({ id: report.id, url, report });
+      return;
+    }
+
+    console.log(`Report ${report.id} created: ${url}`);
   } catch (err) {
     printError(err instanceof Error ? err.message : String(err));
     process.exit(1);

@@ -229,3 +229,115 @@ export interface StructuredScope {
     updated_at: string;
   };
 }
+
+// Hacker API: the reporter-side API under /hackers.
+// See https://api.hackerone.com/hacker-resources/
+
+/** Severity ratings accepted when submitting a report. */
+export const severityRatings = [
+  'none',
+  'low',
+  'medium',
+  'high',
+  'critical',
+] as const;
+
+export type SeverityRating = (typeof severityRatings)[number];
+
+/** An answer to one of a program's custom report fields. */
+export interface CustomFieldValue {
+  /** The ID of the custom field. */
+  customFieldAttributeId: number;
+  /** The answer; "true" or "false" for a checkbox. */
+  value?: string;
+}
+
+// Report submission
+// See https://api.hackerone.com/hacker-resources/#reports-create-report
+export interface CreateReportOptions {
+  /** Handle of the program (team) that receives the report. */
+  program: string;
+  /** Report title. */
+  title: string;
+  /** Details, steps to reproduce, and references. Markdown. */
+  vulnerabilityInformation: string;
+  /** The security impact an attacker could achieve. Markdown. */
+  impact: string;
+  severityRating?: SeverityRating;
+  /** A weakness ID from listHackerWeaknesses(). */
+  weaknessId?: number;
+  /** A structured scope ID from listHackerStructuredScopes(). */
+  structuredScopeId?: number;
+  /** Required when the program has required custom fields. */
+  customFieldValues?: CustomFieldValue[];
+}
+
+/** The request body createReport() sends to POST /hackers/reports. */
+export interface CreateReportRequest {
+  data: {
+    type: 'report';
+    attributes: {
+      team_handle: string;
+      title: string;
+      vulnerability_information: string;
+      impact: string;
+      severity_rating?: SeverityRating;
+      weakness_id?: number;
+      structured_scope_id?: number;
+      custom_field_values?: Array<{
+        custom_field_attribute_id: number;
+        value?: string;
+      }>;
+    };
+  };
+}
+
+/** A report as the Hacker API returns it to its reporter. */
+export interface HackerReport {
+  id: string;
+  type: 'report';
+  attributes: {
+    title: string;
+    state: ReportStateValue;
+    created_at: string;
+    vulnerability_information: string;
+    triaged_at?: string | null;
+    closed_at?: string | null;
+    disclosed_at?: string | null;
+    bounty_awarded_at?: string | null;
+    swag_awarded_at?: string | null;
+    last_activity_at?: string | null;
+    first_program_activity_at?: string | null;
+    last_program_activity_at?: string | null;
+    last_reporter_activity_at?: string | null;
+    last_public_activity_at?: string | null;
+    reporter_agreed_on_going_public_at?: string | null;
+    cve_ids?: string[];
+    original_report_id?: number | string | null;
+    subscribed?: boolean;
+    self_closed?: boolean;
+    comments_closed?: boolean;
+    permissions?: Record<string, boolean>;
+  };
+  relationships?: {
+    program?: { data: RelationshipResource };
+    reporter?: { data: RelationshipResource };
+    severity?: { data?: RelationshipResource };
+    weakness?: { data?: RelationshipResource };
+    structured_scope?: { data?: RelationshipResource };
+    attachments?: { data: Attachment[] };
+    activities?: { data: Activity[] };
+  };
+}
+
+// Weakness
+export interface Weakness {
+  id: string;
+  type: 'weakness';
+  attributes: {
+    name: string;
+    description: string | null;
+    external_id: string | null;
+    created_at: string;
+  };
+}

@@ -1,6 +1,6 @@
 # hackerone
 
-A TypeScript client library and CLI for the [HackerOne API](https://api.hackerone.com/). Use it to list programs, inspect reports, fetch report activity, and download reports with attachments.
+A TypeScript client library and CLI for the [HackerOne API](https://api.hackerone.com/). Use it to list programs, inspect reports, fetch report activity, download reports with attachments, and submit reports as a reporter.
 
 ## Features
 
@@ -8,6 +8,7 @@ A TypeScript client library and CLI for the [HackerOne API](https://api.hackeron
 - CLI for programs, reports, downloads, and analytics reports
 - Basic-auth API token support via environment variables
 - Pagination helpers for reports and activities
+- Report submission as a reporter through the [Hacker API](https://api.hackerone.com/hacker-resources/)
 - Report export to JSON and Markdown
 - Attachment downloads using expiring HackerOne attachment URLs, with safe file names and an optional size limit
 
@@ -53,6 +54,17 @@ export HACKERONE_API_TOKEN="your_api_token"
 export HACKERONE_BASE_URL="https://api.hackerone.com/v1"
 ```
 
+### Reporter credentials (Hacker API)
+
+`reports create`, `programs weaknesses`, and `programs scopes` use HackerOne's [Hacker API](https://api.hackerone.com/getting-started-hacker-api/), which authenticates as a reporter rather than as a program. Create an API token in your HackerOne user settings and set:
+
+```sh
+export HACKERONE_USERNAME="your_hackerone_username"
+export HACKERONE_API_TOKEN="your_hacker_api_token"
+```
+
+The username is read from the first of these that is set: `HACKERONE_USERNAME`, `HACKERONE_USER`, `HACKERONE_user`, `HACKERONE_API_IDENTIFIER`. The token is always `HACKERONE_API_TOKEN`. A program (customer) API token does not work with the Hacker API and a reporter token does not work with the other commands, so keep the two sets of credentials in separate environment files, for example `node --env-file=.env.reporter`.
+
 For local development, copy the example environment file and fill in your credentials:
 
 ```sh
@@ -77,6 +89,9 @@ hackerone <command> [options]
 | `reports show <id>` | Show report details |
 | `reports comment <id>` | Post a comment on a report |
 | `reports state <id> <state>` | Change a report's state; the message is visible to the reporter |
+| `reports create` | Submit a new report as a reporter (Hacker API) |
+| `programs weaknesses <handle>` | List a program's weaknesses and their IDs (Hacker API) |
+| `programs scopes <handle>` | List a program's structured scopes and their IDs (Hacker API) |
 | `reports analytics --program <handle>` | Build a dashboard, SVG charts, and CSV for a program |
 | `download <id>` | Download one report and its attachments |
 | `download --program <handle>` | Download all reports from a program |
@@ -101,6 +116,31 @@ hackerone <command> [options]
 | `--internal` | Post an internal (team-only) comment |
 | `--attachment-id <id>` | Attach a file to a comment or state change (can be repeated) |
 | `--original-report-id <id>` | Original report when changing the state to `duplicate` |
+
+### Submitting a report
+
+`reports create` submits a new report to a program through the [Hacker API](https://api.hackerone.com/hacker-resources/#reports-create-report), using [reporter credentials](#reporter-credentials-hacker-api).
+
+| Option | Description |
+| --- | --- |
+| `--program <handle>` | Program that receives the report (required) |
+| `--title <text>` | Report title (required) |
+| `--body-file <path>` | Vulnerability information in Markdown; `-` for stdin (required) |
+| `--impact <text>` | Security impact; this or `--impact-file` is required |
+| `--impact-file <path>` | Read the impact from a file, or `-` for stdin |
+| `--severity <rating>` | `none`, `low`, `medium`, `high`, or `critical` |
+| `--weakness-id <id>` | Weakness ID, from `programs weaknesses <handle>` |
+| `--scope-id <id>` | Structured scope ID, from `programs scopes <handle>` |
+| `--custom-field <id>=<value>` | Answer one of the program's custom fields; can be repeated |
+| `--dry-run` | Print the request body as JSON and send nothing; needs no credentials |
+| `--json` | Print `{ id, url, report }` as JSON |
+
+On success it prints the new report's ID and URL. Submitting is not reversible from this CLI, so check the request with `--dry-run` first:
+
+```sh
+hackerone reports create --program myprogram --title "XSS in search" \
+  --body-file report.md --impact-file impact.md --severity medium --dry-run
+```
 
 ### Report states
 
@@ -154,6 +194,15 @@ hackerone reports state 12345 informative --message "This is an accepted risk."
 
 # Close a report as a duplicate of another report
 hackerone reports state 12345 duplicate --message "Already reported" --original-report-id 11111
+
+# Find the weakness and structured scope IDs a program accepts
+hackerone programs weaknesses myprogram
+hackerone programs scopes myprogram
+
+# Submit a report as a reporter
+hackerone reports create --program myprogram --title "XSS in search" \
+  --body-file report.md --impact "Session theft" --severity medium \
+  --weakness-id 60 --scope-id 1234
 
 # Download one report to ./downloads/12345
 hackerone download 12345 --program myprogram --output-dir ./downloads
@@ -284,6 +333,46 @@ await changeReportState(client, 12345, ReportState.Duplicate, {
 
 `changeReportState()` validates its input with `validateStateChange()` first, so a missing required message, an unknown state, or `retesting` fails without calling HackerOne. It does not know the report's current state, so HackerOne still rejects invalid transitions.
 
+### Submitting a report
+
+```ts
+import {
+  HackerOneClient,
+  buildCreateReportRequest,
+  createReport,
+  listHackerStructuredScopes,
+  listHackerWeaknesses,
+  reportUrl,
+} from 'hackerone';
+
+// The Hacker API authenticates as a reporter: API username and token.
+const reporter = new HackerOneClient({
+  apiIdentifier: process.env.HACKERONE_USERNAME!,
+  apiToken: process.env.HACKERONE_API_TOKEN!,
+});
+
+const weaknesses = await listHackerWeaknesses(reporter, 'myprogram', { pageSize: 100 });
+const scopes = await listHackerStructuredScopes(reporter, 'myprogram', { pageSize: 100 });
+
+const input = {
+  program: 'myprogram',
+  title: 'XSS in search',
+  vulnerabilityInformation: '## Summary\n\n...',
+  impact: 'An attacker can steal a session.',
+  severityRating: 'medium' as const, // optional
+  weaknessId: Number(weaknesses.data[0].id), // optional
+  structuredScopeId: Number(scopes.data[0].id), // optional
+};
+
+// The exact body that would be sent; throws a VALIDATION_ERROR on invalid input
+console.log(buildCreateReportRequest(input));
+
+const report = await createReport(reporter, input);
+console.log(report.id, reportUrl(report.id));
+```
+
+`createReport()` sends `POST /hackers/reports`. The program, title, vulnerability information, and impact are required; a missing one fails with a `VALIDATION_ERROR` before any request is sent. When HackerOne rejects the report, the `API_ERROR` message includes the response body.
+
 The client defaults to `https://api.hackerone.com/v1`. Pass `baseUrl` to `HackerOneClient` to use another endpoint.
 
 ## Exported API
@@ -296,6 +385,8 @@ The client defaults to `https://api.hackerone.com/v1`. Pass `baseUrl` to `Hacker
 | `changeReportState` | Change a report's state, with an optional message to the reporter, original report, and attachments |
 | `reportStates`, `changeableReportStates`, `getReportStateInfo` | Every report state with its status, definition, and whether a state change needs a message |
 | `isChangeableReportState`, `validateStateChange` | Check a state change before sending it |
+| `createReport`, `buildCreateReportRequest`, `reportUrl` | Submit a report as a reporter (Hacker API), preview its request body, and build its URL |
+| `listHackerWeaknesses`, `listHackerStructuredScopes` | A program's weaknesses and structured scopes as a reporter (Hacker API) |
 | `listActivities`, `listAllActivities`, `filterComments` | Incremental activity APIs |
 | `createComment` | Post a public or internal comment on a report |
 | `listReportAttachments` | Fetch a report's attachments, including those on comments and other activities |
@@ -307,6 +398,7 @@ The client defaults to `https://api.hackerone.com/v1`. Pass `baseUrl` to `Hacker
 | `HackerOneConfig`, `Program`, `Report`, `Activity`, `Attachment`, `StructuredScope` | TypeScript types |
 | `DownloadOptions`, `DownloadedAttachment`, `ListReportAttachmentsOptions` | Attachment download types |
 | `ReportStateValue`, `ChangeableReportState`, `ReportStateInfo`, `ChangeStateOptions` | Report state types |
+| `CreateReportOptions`, `CreateReportRequest`, `CustomFieldValue`, `HackerReport`, `Weakness`, `SeverityRating`, `severityRatings` | Report submission types and the accepted severity ratings |
 
 ## Development
 

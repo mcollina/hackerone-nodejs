@@ -81,6 +81,47 @@ export interface Program {
     created_at: string;
     updated_at: string;
   };
+  relationships?: {
+    /** Only returned by getProgram(). */
+    custom_field_attributes?: { data: CustomFieldAttribute[] };
+  };
+}
+
+// Custom fields
+/** A custom field that a program defines for its reports. */
+export interface CustomFieldAttribute {
+  id: string;
+  type: 'custom-field-attribute';
+  attributes: {
+    field_type: string; // 'Text', 'List', etc.
+    label: string;
+    /** Whether the field is internal to the program's team. */
+    internal: boolean;
+    required: boolean;
+    /** For a List field, its comma-separated options. */
+    configuration: string | null;
+    helper_text: string | null;
+    error_message: string | null;
+    checkbox_text: string | null;
+    regex: string | null;
+    created_at: string;
+    updated_at: string;
+    archived_at: string | null;
+  };
+}
+
+/** The value of a custom field on a report. */
+export interface ReportCustomField {
+  id: string;
+  type: 'custom-field-value';
+  attributes: {
+    value: string;
+    created_at: string;
+    updated_at: string;
+  };
+  relationships?: {
+    custom_field_attribute?: { data: CustomFieldAttribute };
+  };
 }
 
 // Attachment
@@ -190,6 +231,7 @@ export interface Report {
     severity?: { data?: RelationshipResource };
     weakness?: { data?: RelationshipResource };
     structured_scope?: { data?: RelationshipResource };
+    custom_field_values?: { data?: ReportCustomField[] };
     bounties?: {
       data?: Array<{
         id: string;

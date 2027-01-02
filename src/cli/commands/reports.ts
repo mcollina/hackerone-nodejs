@@ -2,6 +2,12 @@ import type { HackerOneClient } from '../../lib/client.ts';
 import { listReports, getReport, changeReportState } from '../../lib/reports.ts';
 import { listActivities, filterComments, createComment } from '../../lib/activities.ts';
 import {
+  findCustomFieldAttribute,
+  listCustomFieldAttributes,
+  setReportCustomField,
+} from '../../lib/custom-fields.ts';
+import { validationError } from '../../lib/errors.ts';
+import {
   buildCreateReportRequest,
   createReport,
   reportUrl,
@@ -15,6 +21,7 @@ import {
   formatReport,
   formatReportDetailed,
   formatActivity,
+  formatCustomField,
   formatTable,
   printJson,
   printError,
@@ -234,6 +241,45 @@ export async function runReportsCreate(
     }
 
     console.log(`Report ${report.id} created: ${url}`);
+  } catch (err) {
+    printError(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  }
+}
+
+export async function runReportsCustomField(
+  client: HackerOneClient,
+  reportId: string,
+  field: string,
+  value: string,
+  options: { json?: boolean }
+): Promise<void> {
+  try {
+    let fieldId = field;
+    // A label is looked up in the fields of the program that owns the report.
+    if (!/^\d+$/.test(field)) {
+      const report = await getReport(client, reportId);
+      const programId = report.relationships?.program?.data?.id;
+      if (!programId) {
+        throw validationError(
+          `Cannot look up "${field}": report ${reportId} has no program. Use the custom field ID instead`
+        );
+      }
+      const fields = await listCustomFieldAttributes(client, programId);
+      fieldId = findCustomFieldAttribute(fields, field).id;
+    }
+
+    const values = await setReportCustomField(client, reportId, fieldId, value);
+
+    if (options.json) {
+      printJson(values);
+      return;
+    }
+
+    console.log(`Custom fields updated on report ${reportId}:`);
+    for (const item of values) {
+      console.log(`  - ${formatCustomField(item)}`);
+    }
   } catch (err) {
     printError(err instanceof Error ? err.message : String(err));
     process.exit(1);

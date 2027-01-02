@@ -17,6 +17,8 @@ export type {
   ReportStateInfo,
   CreateCommentOptions,
   ChangeStateOptions,
+  CustomFieldAttribute,
+  ReportCustomField,
   SeverityRating,
   CustomFieldValue,
   CreateReportOptions,
@@ -67,6 +69,13 @@ export {
   listHackerWeaknesses,
   listHackerStructuredScopes,
 } from './hacker.ts';
+
+// Custom fields
+export {
+  listCustomFieldAttributes,
+  findCustomFieldAttribute,
+  setReportCustomField,
+} from './custom-fields.ts';
 
 // Activities API
 export {

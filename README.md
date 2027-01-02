@@ -8,6 +8,7 @@ A TypeScript client library and CLI for the [HackerOne API](https://api.hackeron
 - CLI for programs, reports, downloads, and analytics reports
 - Basic-auth API token support via environment variables
 - Pagination helpers for reports and activities
+- Custom fields: list a program's fields and set their values on a report
 - Report submission as a reporter through the [Hacker API](https://api.hackerone.com/hacker-resources/)
 - Report export to JSON and Markdown
 - Attachment downloads using expiring HackerOne attachment URLs, with safe file names and an optional size limit
@@ -85,10 +86,12 @@ hackerone <command> [options]
 | --- | --- |
 | `programs list` | List your accessible programs |
 | `programs show <id>` | Show program details |
+| `programs custom-fields <id>` | List the custom fields a program defines, with their IDs |
 | `reports list --program <handle>` | List reports for a program |
 | `reports show <id>` | Show report details |
 | `reports comment <id>` | Post a comment on a report |
 | `reports state <id> <state>` | Change a report's state; the message is visible to the reporter |
+| `reports custom-field <id> <field> <value>` | Set a custom field on a report; the field is an ID or a label |
 | `reports create` | Submit a new report as a reporter (Hacker API) |
 | `programs weaknesses <handle>` | List a program's weaknesses and their IDs (Hacker API) |
 | `programs scopes <handle>` | List a program's structured scopes and their IDs (Hacker API) |
@@ -168,6 +171,9 @@ hackerone programs list
 # Show one program and its structured scopes
 hackerone programs show 12345 --scopes
 
+# List the custom fields a program defines
+hackerone programs custom-fields 12345
+
 # List triaged reports for a program
 hackerone reports list --program myprogram --state triaged
 
@@ -203,6 +209,10 @@ hackerone programs scopes myprogram
 hackerone reports create --program myprogram --title "XSS in search" \
   --body-file report.md --impact "Session theft" --severity medium \
   --weakness-id 60 --scope-id 1234
+
+# Set a custom field by label, or by ID
+hackerone reports custom-field 12345 "Product Squad" Backend
+hackerone reports custom-field 12345 287 Backend
 
 # Download one report to ./downloads/12345
 hackerone download 12345 --program myprogram --output-dir ./downloads
@@ -333,6 +343,23 @@ await changeReportState(client, 12345, ReportState.Duplicate, {
 
 `changeReportState()` validates its input with `validateStateChange()` first, so a missing required message, an unknown state, or `retesting` fails without calling HackerOne. It does not know the report's current state, so HackerOne still rejects invalid transitions.
 
+### Setting custom fields
+
+```ts
+import {
+  findCustomFieldAttribute,
+  listCustomFieldAttributes,
+  setReportCustomField,
+} from 'hackerone';
+
+const fields = await listCustomFieldAttributes(client, '1'); // program ID
+const squad = findCustomFieldAttribute(fields, 'Product Squad'); // ID or label
+
+await setReportCustomField(client, 12345, squad.id, 'Backend');
+```
+
+`setReportCustomField()` replaces any existing value and needs the Report Management permission. Labels are compared without regard to case. An unknown label, a label shared by several fields, or an empty value throws a `VALIDATION_ERROR`. Current values are in `report.relationships.custom_field_values`, and `reports show` prints them.
+
 ### Submitting a report
 
 ```ts
@@ -387,6 +414,8 @@ The client defaults to `https://api.hackerone.com/v1`. Pass `baseUrl` to `Hacker
 | `isChangeableReportState`, `validateStateChange` | Check a state change before sending it |
 | `createReport`, `buildCreateReportRequest`, `reportUrl` | Submit a report as a reporter (Hacker API), preview its request body, and build its URL |
 | `listHackerWeaknesses`, `listHackerStructuredScopes` | A program's weaknesses and structured scopes as a reporter (Hacker API) |
+| `listCustomFieldAttributes`, `findCustomFieldAttribute` | List a program's custom fields and find one by ID or label |
+| `setReportCustomField` | Set a custom field on a report |
 | `listActivities`, `listAllActivities`, `filterComments` | Incremental activity APIs |
 | `createComment` | Post a public or internal comment on a report |
 | `listReportAttachments` | Fetch a report's attachments, including those on comments and other activities |
@@ -398,6 +427,7 @@ The client defaults to `https://api.hackerone.com/v1`. Pass `baseUrl` to `Hacker
 | `HackerOneConfig`, `Program`, `Report`, `Activity`, `Attachment`, `StructuredScope` | TypeScript types |
 | `DownloadOptions`, `DownloadedAttachment`, `ListReportAttachmentsOptions` | Attachment download types |
 | `ReportStateValue`, `ChangeableReportState`, `ReportStateInfo`, `ChangeStateOptions` | Report state types |
+| `CustomFieldAttribute`, `ReportCustomField` | Custom field types |
 | `CreateReportOptions`, `CreateReportRequest`, `CustomFieldValue`, `HackerReport`, `Weakness`, `SeverityRating`, `severityRatings` | Report submission types and the accepted severity ratings |
 
 ## Development

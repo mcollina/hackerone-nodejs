@@ -1,0 +1,58 @@
+{
+  "data": [
+    {
+      "id": "287",
+      "type": "custom-field-attribute",
+      "attributes": {
+        "field_type": "List",
+        "label": "Product Squad",
+        "internal": false,
+        "required": false,
+        "error_message": null,
+        "helper_text": null,
+        "configuration": "Infrastructure, Frontend, Backend",
+        "checkbox_text": null,
+        "regex": null,
+        "created_at": "2024-01-01T00:00:00.000Z",
+        "updated_at": "2024-01-01T00:00:00.000Z",
+        "archived_at": null
+      }
+    },
+    {
+      "id": "288",
+      "type": "custom-field-attribute",
+      "attributes": {
+        "field_type": "Text",
+        "label": "Ticket",
+        "internal": true,
+        "required": false,
+        "error_message": null,
+        "helper_text": null,
+        "configuration": null,
+        "checkbox_text": null,
+        "regex": null,
+        "created_at": "2024-01-01T00:00:00.000Z",
+        "updated_at": "2024-01-01T00:00:00.000Z",
+        "archived_at": null
+      }
+    },
+    {
+      "id": "200",
+      "type": "custom-field-attribute",
+      "attributes": {
+        "field_type": "Text",
+        "label": "Ticket",
+        "internal": true,
+        "required": false,
+        "error_message": null,
+        "helper_text": null,
+        "configuration": null,
+        "checkbox_text": null,
+        "regex": null,
+        "created_at": "2023-01-01T00:00:00.000Z",
+        "updated_at": "2023-06-01T00:00:00.000Z",
+        "archived_at": "2023-06-01T00:00:00.000Z"
+      }
+    }
+  ]
+}

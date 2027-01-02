@@ -1,4 +1,10 @@
-import type { Program, Report, Activity, Attachment } from '../lib/types.ts';
+import type {
+  Program,
+  Report,
+  Activity,
+  Attachment,
+  ReportCustomField,
+} from '../lib/types.ts';
 
 export function formatProgram(program: Program): string {
   const { handle, created_at, updated_at } = program.attributes;
@@ -35,6 +41,7 @@ export function formatReportDetailed(report: Report): string {
   } = report.attributes;
 
   const attachments = report.relationships?.attachments?.data ?? [];
+  const customFields = report.relationships?.custom_field_values?.data ?? [];
 
   let output = `
 ID:          ${report.id}
@@ -49,6 +56,13 @@ Attachments: ${attachments.length}
 --- Description ---
 ${vulnerability_information}
 `.trim();
+
+  if (customFields.length > 0) {
+    output += '\n\n--- Custom Fields ---\n';
+    for (const field of customFields) {
+      output += `  - ${formatCustomField(field)}\n`;
+    }
+  }
 
   if (attachments.length > 0) {
     output += '\n\n--- Attachments ---\n';
@@ -72,6 +86,11 @@ export function formatActivity(activity: Activity): string {
   }
 
   return `[${date}] ${type} by ${actorId}${internal}${message}`;
+}
+
+export function formatCustomField(field: ReportCustomField): string {
+  const attribute = field.relationships?.custom_field_attribute?.data;
+  return `${attribute?.attributes?.label ?? 'Unknown field'}: ${field.attributes.value}`;
 }
 
 export function formatAttachment(attachment: Attachment): string {

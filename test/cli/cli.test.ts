@@ -1319,6 +1319,14 @@ describe('CLI', () => {
     });
   });
 
+  describe('entry point', () => {
+    it('starts with a node shebang so the installed bin is executable', async () => {
+      const source = await readFile(cliPath, 'utf8');
+
+      assert.strictEqual(source.split('\n')[0], '#!/usr/bin/env node');
+    });
+  });
+
   describe('help', () => {
     it('lists every report state with its definition', async () => {
       const { stdout, code } = await runCli(['--help']);

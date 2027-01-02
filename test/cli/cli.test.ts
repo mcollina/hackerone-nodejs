@@ -13,6 +13,7 @@ import { dirname, join } from 'node:path';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import type { AddressInfo } from 'node:net';
+import customFieldsFixture from '../fixtures/custom-fields.json' with { type: 'json' };
 
 const execFileAsync = promisify(execFile);
 const cliPath = join(
@@ -246,6 +247,69 @@ describe('CLI', () => {
       return;
     }
 
+    if (req.method === 'GET' && path === '/v1/reports/101') {
+      const [report] = analyticsReports;
+      const data = {
+        ...report,
+        relationships: {
+          ...report.relationships,
+          custom_field_values: {
+            data: [
+              {
+                id: '1337',
+                type: 'custom-field-value',
+                attributes: { value: 'Frontend' },
+                relationships: {
+                  custom_field_attribute: { data: customFieldsFixture.data[0] },
+                },
+              },
+            ],
+          },
+        },
+      };
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ data }));
+      return;
+    }
+
+    if (req.method === 'GET' && path === '/v1/programs/p1') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          data: {
+            id: 'p1',
+            type: 'program',
+            attributes: { handle: 'myprogram' },
+            relationships: { custom_field_attributes: customFieldsFixture },
+          },
+        })
+      );
+      return;
+    }
+
+    if (req.method === 'POST' && path.endsWith('/custom_field_values')) {
+      const { custom_field_attribute_id: id, value } =
+        JSON.parse(body).data.attributes;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          data: [
+            {
+              id: '1337',
+              type: 'custom-field-value',
+              attributes: { value },
+              relationships: {
+                custom_field_attribute: {
+                  data: customFieldsFixture.data.find((f) => f.id === String(id)),
+                },
+              },
+            },
+          ],
+        })
+      );
+      return;
+    }
+
     if (req.method === 'GET' && path.startsWith('/v1/reports')) {
       const url = new URL(path, 'http://localhost');
       const page = Number(url.searchParams.get('page[number]') ?? '1');
@@ -341,6 +405,75 @@ describe('CLI', () => {
       };
     }
   }
+
+  describe('custom fields', () => {
+    it('lists the custom fields of a program', async () => {
+      const { stdout, stderr, code } = await runCli(['programs', 'custom-fields', 'p1']);
+
+      assert.strictEqual(code, 0, stderr);
+      assert.match(stdout, /^287 +Product Squad +List +No +No +No +Infrastructure, Frontend, Backend/m);
+      assert.match(stdout, /^200 +Ticket +Text +No +Yes +Yes/m);
+    });
+
+    it('sets a field by ID without looking it up', async () => {
+      const { stdout, stderr, code } = await runCli([
+        'reports', 'custom-field', '101', '287', 'Backend',
+      ]);
+
+      assert.strictEqual(code, 0, stderr);
+      assert.match(stdout, /Custom fields updated on report 101:\n {2}- Product Squad: Backend/);
+      assert.deepStrictEqual(requestUrls, ['/v1/reports/101/custom_field_values']);
+      assert.deepStrictEqual(JSON.parse(requestBodies[0]), {
+        data: { attributes: { custom_field_attribute_id: 287, value: 'Backend' } },
+      });
+    });
+
+    it('sets a field by label', async () => {
+      const { stdout, stderr, code } = await runCli([
+        'reports', 'custom-field', '101', 'product squad', 'Backend', '--json',
+      ]);
+
+      assert.strictEqual(code, 0, stderr);
+      assert.strictEqual(JSON.parse(stdout)[0].attributes.value, 'Backend');
+      assert.deepStrictEqual(requestUrls, [
+        '/v1/reports/101',
+        '/v1/programs/p1',
+        '/v1/reports/101/custom_field_values',
+      ]);
+      const sent = JSON.parse(requestBodies[2]);
+      assert.strictEqual(sent.data.attributes.custom_field_attribute_id, 287);
+    });
+
+    it('rejects an unknown label without changing the report', async () => {
+      const { stderr, code } = await runCli([
+        'reports', 'custom-field', '101', 'Missing', 'Backend',
+      ]);
+
+      assert.notStrictEqual(code, 0);
+      assert.match(stderr, /Unknown custom field: Missing\. Available: Product Squad \(287\)/);
+      assert.ok(!requestUrls.some((url) => url.endsWith('/custom_field_values')));
+    });
+
+    it('requires a value and rejects unquoted ones', async () => {
+      const missing = await runCli(['reports', 'custom-field', '101', '287']);
+      assert.notStrictEqual(missing.code, 0);
+      assert.match(missing.stderr, /value required/);
+
+      const unquoted = await runCli([
+        'reports', 'custom-field', '101', 'Product', 'Squad', 'Backend',
+      ]);
+      assert.notStrictEqual(unquoted.code, 0);
+      assert.match(unquoted.stderr, /Too many arguments/);
+      assert.strictEqual(requestUrls.length, 0);
+    });
+
+    it('prints custom fields with reports show', async () => {
+      const { stdout, stderr, code } = await runCli(['reports', 'show', '101']);
+
+      assert.strictEqual(code, 0, stderr);
+      assert.match(stdout, /--- Custom Fields ---\n {2}- Product Squad: Frontend/);
+    });
+  });
 
   describe('reports comment', () => {
     it('posts a public comment', async () => {

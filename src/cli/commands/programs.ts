@@ -1,5 +1,6 @@
 import type { HackerOneClient } from '../../lib/client.ts';
 import { listPrograms, getProgram, listStructuredScopes } from '../../lib/programs.ts';
+import { listCustomFieldAttributes } from '../../lib/custom-fields.ts';
 import {
   listHackerStructuredScopes,
   listHackerWeaknesses,
@@ -182,6 +183,41 @@ export async function runProgramsScopes(
     if (response.links?.next) {
       console.log(`\nPage ${options.page ?? 1} - more results available`);
     }
+  } catch (err) {
+    printError(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  }
+}
+
+export async function runProgramsCustomFields(
+  client: HackerOneClient,
+  programId: string,
+  options: { json?: boolean }
+): Promise<void> {
+  try {
+    const fields = await listCustomFieldAttributes(client, programId);
+
+    if (options.json) {
+      printJson(fields);
+      return;
+    }
+
+    if (fields.length === 0) {
+      console.log('No custom fields found.');
+      return;
+    }
+
+    const headers = ['ID', 'Label', 'Type', 'Required', 'Internal', 'Archived', 'Options'];
+    const rows = fields.map(({ id, attributes }) => [
+      id,
+      attributes.label,
+      attributes.field_type,
+      attributes.required ? 'Yes' : 'No',
+      attributes.internal ? 'Yes' : 'No',
+      attributes.archived_at ? 'Yes' : 'No',
+      attributes.configuration ?? '',
+    ]);
+    console.log(formatTable(headers, rows));
   } catch (err) {
     printError(err instanceof Error ? err.message : String(err));
     process.exit(1);

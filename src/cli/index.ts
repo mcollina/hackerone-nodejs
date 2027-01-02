@@ -16,6 +16,7 @@ import {
 import {
   runProgramsList,
   runProgramsShow,
+  runProgramsCustomFields,
   runProgramsWeaknesses,
   runProgramsScopes,
 } from './commands/programs.ts';
@@ -24,6 +25,7 @@ import {
   runReportsShow,
   runReportsComment,
   runReportsState,
+  runReportsCustomField,
   runReportsCreate,
 } from './commands/reports.ts';
 import { runReportsAnalytics } from './commands/analytics.ts';
@@ -39,6 +41,8 @@ Usage:
 Commands:
   programs list             List your programs
   programs show <id>        Show program details
+  programs custom-fields <id>
+                            List the custom fields a program defines
   programs weaknesses <handle>
                             List a program's weaknesses (Hacker API)
   programs scopes <handle>  List a program's structured scopes (Hacker API)
@@ -47,6 +51,8 @@ Commands:
   reports comment <id>      Post a comment on a report
   reports state <id> <state>
                             Change a report's state (message visible to reporter)
+  reports custom-field <id> <field> <value>
+                            Set a custom field, given by ID or label
   reports create            Submit a new report as a reporter (Hacker API)
   reports analytics         Build an analytics dashboard, SVG charts, and CSV
   download <id>             Download a report with attachments
@@ -119,6 +125,7 @@ Environment:
 Examples:
   hackerone programs list
   hackerone programs show 12345 --scopes
+  hackerone programs custom-fields 12345
   hackerone reports list --program myprogram --state triaged
   hackerone reports list --state new --state triaged
   hackerone reports show 12345 --with-comments --program myprogram
@@ -133,6 +140,7 @@ Examples:
   hackerone programs scopes myprogram
   hackerone reports create --program myprogram --title "XSS in search" --body-file report.md --impact-file impact.md --severity medium --dry-run
   hackerone reports create --program myprogram --title "XSS in search" --body-file report.md --impact "Session theft" --severity medium --weakness-id 60 --scope-id 1234
+  hackerone reports custom-field 12345 "Product Squad" Backend
   hackerone reports analytics --program myprogram --years 2 --output-dir ./analytics
   hackerone download 12345 --output-dir ./downloads
   hackerone download --program myprogram --state triaged
@@ -543,6 +551,13 @@ async function main(): Promise<void> {
           json: options.json,
           scopes: options.scopes,
         });
+      } else if (subcommand === 'custom-fields') {
+        const programId = positionals[0];
+        if (!programId) {
+          printError('Program ID required');
+          process.exit(1);
+        }
+        await runProgramsCustomFields(client, programId, { json: options.json });
       } else {
         printError(`Unknown subcommand: ${subcommand}`);
         console.log(HELP);
@@ -611,6 +626,19 @@ async function main(): Promise<void> {
           message: readMessage(options),
           originalReportId,
           attachmentIds: parseIds(options.attachmentIds, 'attachment ID'),
+          json: options.json,
+        });
+      } else if (subcommand === 'custom-field') {
+        const [reportId, field, value] = positionals;
+        if (!reportId || !field || !value) {
+          printError('Report ID, custom field (ID or label), and value required');
+          process.exit(1);
+        }
+        if (positionals.length > 3) {
+          printError('Too many arguments; quote a label or value that has spaces');
+          process.exit(1);
+        }
+        await runReportsCustomField(client, reportId, field, value, {
           json: options.json,
         });
       } else if (subcommand === 'analytics') {

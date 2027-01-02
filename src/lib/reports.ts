@@ -76,7 +76,7 @@ export async function changeReportState(
 ): Promise<Report> {
   validateStateChange(state, options);
 
-  return client.request<Report>(
+  const response = await client.request<{ data: Report }>(
     'POST',
     `/reports/${id}/state_changes`,
     undefined,
@@ -96,6 +96,7 @@ export async function changeReportState(
       },
     }
   );
+  return response.data;
 }
 
 // Helper to fetch all reports (handles pagination)
